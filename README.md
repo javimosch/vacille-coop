@@ -7,7 +7,7 @@ the asset and animation tools (forma, ossature, elan, texgen) while doing it. It
 What exists: two browser tabs on one relay (host authority, guest prediction and interpolation), a GPU-skinned low poly
 soldier, fire mode with a shoulder camera, jump, crouch and prone, bottles to shoot, animation from elan clips.
 Not done: bots, rounds, deployment. See [docs/PLAN.md](docs/PLAN.md), [docs/ASSETS.md](docs/ASSETS.md) and
-[docs/ELAN_FINDINGS.md](docs/ELAN_FINDINGS.md) (what the tools lacked), and
+[docs/ELAN_FINDINGS.md](docs/ELAN_FINDINGS.md) (what the tools lacked), [docs/RELAY-VS-MACHIN-ROOMS.md](docs/RELAY-VS-MACHIN-ROOMS.md) (the relay compared with machin-rooms), and
 [docs/pre-git-history.md](docs/pre-git-history.md) (the commit messages before this history was reset).
 
 The physics module (characters' bodies, props, hit tests) is not in this repository; see `AGENTS.md`. Without it
