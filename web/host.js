@@ -2,7 +2,12 @@
 // The soldier is skinned on the GPU from the bone matrices the arena makes; the props are plain meshes.
 const SLOTS = 4;
 const canvas = document.getElementById('c');
-const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true });
+// WebGL2 can fail (GPU process restarted, too many contexts, hardware acceleration off): retry plainer, then say so
+const gl = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true }) || canvas.getContext('webgl2', { preserveDrawingBuffer: true }) || canvas.getContext('webgl2');
+if (!gl) {
+  document.getElementById('hud').textContent = 'WebGL2 is not available in this tab (check chrome://gpu and hardware acceleration, close other tabs, reload).';
+  throw new Error('no WebGL2 context');
+}
 const q = new URLSearchParams(location.search);
 let room = q.get('room');
 if (!room && !q.has('solo')) { room = Math.random().toString(36).slice(2, 8); history.replaceState(null, '', '?room=' + room); }
