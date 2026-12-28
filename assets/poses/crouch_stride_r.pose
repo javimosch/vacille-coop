@@ -1,0 +1,17 @@
+# crouch walk, Right foot leading
+root 0 0
+RightLeg fwd 72
+RightShin fwd -100
+RightFoot fwd 30
+LeftLeg fwd 28
+LeftShin fwd -95
+LeftFoot fwd 50
+Spine1 fwd 12
+Chest fwd 8
+Head fwd -10
+LeftArm fwd 78
+LeftArm side 12
+LeftForeArm fwd 25
+RightArm fwd 45
+RightArm side 10
+RightForeArm fwd 105

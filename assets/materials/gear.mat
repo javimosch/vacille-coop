@@ -1,0 +1,9 @@
+# dark canvas for pack and belt
+material fabric
+n = noise 6 3 0.5
+base = ramp n #25261f #2f3126 #3a3c2d
+weave = noise 140 2 0.5
+w2 = noise 70 2 0.5
+col = vary base weave 0.8 1.15
+albedo col
+height weave

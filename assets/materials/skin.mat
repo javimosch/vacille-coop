@@ -1,0 +1,8 @@
+# skin: soft mottling
+material fabric
+n = noise 8 4 0.5
+f = noise 90 2 0.5
+base = ramp n #b98062 #c78d6c #d19a79
+col = vary base f 0.93 1.05
+albedo col
+height f

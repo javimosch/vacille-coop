@@ -1,0 +1,18 @@
+# dry grass and dirt, muted, tiles; low contrast
+material stone
+n = noise 3 4 0.55
+m = noise 9 4 0.55
+f = noise 60 3 0.6
+dirt = ramp n #7a6b4c #84754f #8d7e56
+grass = ramp m #6f7448 #7a7c4c #858653
+mask = step m 0.42 0.62
+mix1 = over dirt grass mask
+bl = blades 14 40 0.5 0.06 0.5 4
+bc = ramp bl.id #6a7040 #7d8250 #8e8e5a
+bu = vary bc bl.u 0.85 1.08
+col1 = over mix1 bu bl.mask
+dt = dots 120 0.3 0.25 3
+col2 = vary col1 dt 1.0 0.82
+col = vary col2 f 0.93 1.07
+albedo col
+height f

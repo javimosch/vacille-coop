@@ -1,0 +1,10 @@
+# gunmetal: brushed dark steel with a little wear
+material metal
+n = noise 6 3 0.5
+s = noise 220 1 0.5
+base = ramp n #1f2124 #2a2d31 #34383d
+col = vary base s 0.85 1.15
+w = dots 40 0.2 0.25 7
+col2 = vary col w 1.0 1.6
+albedo col2
+height s

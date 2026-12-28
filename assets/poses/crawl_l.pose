@@ -1,0 +1,18 @@
+# low crawl, Left arm reaching and Right knee drawn up (the other arm tucked at the chest, the other leg dragging straight)
+root 0 0
+Hips fwd 90
+Spine1 fwd -4
+Chest fwd -8
+Neck1 fwd -14
+Head fwd -18
+LeftArm fwd 150
+LeftArm side 35
+LeftForeArm fwd 28
+RightArm fwd 112
+RightArm side 55
+RightForeArm fwd 75
+RightLeg fwd 55
+RightLeg side 50
+RightShin fwd -60
+LeftLeg side 10
+Hips twist 6

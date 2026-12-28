@@ -1,0 +1,7 @@
+build/
+relay/vc-relay
+web/arena.wasm
+web/game.wasm
+library/
+.beads/
+__pycache__/

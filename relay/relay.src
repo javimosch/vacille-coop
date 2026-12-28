@@ -1,0 +1,286 @@
+// vacille-coop relay: serves the game's files and forwards WebSocket messages between the peers of a room.
+// It holds no game logic. The first peer of a room is the host (slot 0), the next ones are guests (slots 1..).
+// What a peer sends is passed on to the others in its room as "<sender slot>:<message>" (the relay stamps the
+// slot, so no peer can pass for another), except messages starting with { (dropped). The relay itself speaks only in messages that start with {"t":"relay"...}. Fan-out and memory handling follow machin-rooms (hub goroutine).
+
+type Sub struct {
+    id      string
+    room    string
+    slot    int
+    out     chan string
+    fd      int
+    pending int       // bytes queued and not yet reported written; -1 = dropped
+}
+
+type Cmd struct {
+    op   string         // "join" | "leave" | "fwd" | "sent"
+    id   string
+    room string
+    out  chan string
+    done chan int       // "join": 1 accepted, 0 full. "fwd": signalled once fanned out
+    fd   int
+    n    int
+    msg  string
+}
+
+var hub = make(chan Cmd)
+
+var max_message = 16384       // one game message, bytes
+var max_room = 32             // room code, bytes
+var max_backlog = 1048576     // queued for one peer before it is disconnected, bytes
+var report_every = 65536      // a writer reports progress to the hub this often, bytes
+var max_total = 256           // peers on the whole relay
+
+extern "c" {
+    header "sys/socket.h"
+    fn shutdown(i32, i32) i32
+}
+
+func cfg_port() (p) { p = 48510  e := env("VC_PORT")  if e != "" { p = parse_int(e) } }
+func cfg_host() (h) { h = "127.0.0.1"  e := env("VC_HOST")  if e != "" { h = e } }
+func cfg_web() (d) { d = env("VC_WEB")  if d == "" { d = "web" } }
+func cfg_max_peers() (n) { n = 4  e := env("VC_MAX_PEERS")  if e != "" { n = parse_int(e) } }
+
+// a room code is 1..max_room characters of a-z, 0-9 and -
+func valid_room(s) (ok) {
+    ok = 1
+    if len(s) == 0 || len(s) > max_room { ok = 0  return }
+    i := 0
+    while i < len(s) {
+        c := charat(s, i)
+        good := 0
+        if c >= "a" && c <= "z" { good = 1 }
+        if c >= "0" && c <= "9" { good = 1 }
+        if c == "-" { good = 1 }
+        if good == 0 { ok = 0 }
+        i = i + 1
+    }
+}
+
+func relay_json(ev, slot, peers) (j) {
+    role := "guest"
+    if slot == 0 { role = "host" }
+    j = "{\"t\":\"relay\",\"ev\":\"" + ev + "\",\"slot\":" + str(slot) + ",\"role\":\"" + role + "\",\"peers\":" + str(peers) + "}"
+}
+
+func count_room(subs, room) (n) {
+    n = 0
+    for _, s := range subs { if s.room == room { n = n + 1 } }
+}
+
+// the smallest slot number not taken in the room
+func free_slot(subs, room) (slot) {
+    slot = 0
+    again := 1
+    while again == 1 {
+        again = 0
+        for _, s := range subs { if s.room == room && s.slot == slot { slot = slot + 1  again = 1 } }
+    }
+}
+
+// queue a payload for subs[i]; a peer that falls too far behind is cut off
+func deliver(subs, i, payload) {
+    s := subs[i]
+    if s.pending < 0 { return }
+    queued := s.pending + len(payload)
+    if queued > max_backlog {
+        queued = -1
+        x := shutdown(s.fd, 2)      // its reader and writer fail, then it leaves
+    } else {
+        s.out <- payload
+    }
+    s.pending = queued
+    subs[i] = s
+}
+
+func broadcast(subs, room, except, payload) {
+    i := 0
+    while i < len(subs) {
+        if subs[i].room == room && subs[i].id != except { deliver(subs, i, payload) }
+        i = i + 1
+    }
+}
+
+func hub_run(inbox, n) {
+    subs := []Sub{}
+    k := 0
+    while k < n {
+        s := <-inbox
+        subs = append(subs, s)
+        k = k + 1
+    }
+    chan_free(inbox)                        // the previous hub is done with it
+    budget := 2097152 + n * 2048
+    spent := 0
+    max_peers := cfg_max_peers()
+    while spent < budget {
+        c := <-hub
+        spent = spent + 1024 + len(c.msg) * 12 + len(subs) * 160
+        if c.op == "join" {
+            peers := count_room(subs, c.room)
+            if peers >= max_peers || len(subs) >= max_total {
+                c.done <- 0
+            } else {
+                slot := free_slot(subs, c.room)
+                subs = append(subs, Sub{id: c.id, room: c.room, slot: slot, out: c.out, fd: c.fd, pending: 0})
+                c.done <- 1
+                deliver(subs, len(subs) - 1, relay_json("hello", slot, peers + 1))
+                broadcast(subs, c.room, c.id, relay_json("joined", slot, peers + 1))
+            }
+        }
+        if c.op == "leave" {
+            slot := 0
+            ns := []Sub{}
+            for _, s := range subs {
+                if s.id != c.id { ns = append(ns, s) } else { slot = s.slot }
+            }
+            subs = ns
+            c.out <- "__close__"            // last send: the writer now frees the channel
+            broadcast(subs, c.room, "", relay_json("left", slot, count_room(subs, c.room)))
+        }
+        if c.op == "fwd" {
+            from := 0
+            for _, s := range subs { if s.id == c.id { from = s.slot } }
+            broadcast(subs, c.room, c.id, str(from) + ":" + c.msg)       // the sender's slot, stamped by the relay
+            c.done <- 1
+        }
+        if c.op == "sent" {
+            i := 0
+            while i < len(subs) {
+                s := subs[i]
+                if s.id == c.id && s.pending >= 0 {
+                    s.pending = s.pending - c.n
+                    subs[i] = s
+                }
+                i = i + 1
+            }
+        }
+    }
+    next := make(chan Sub)
+    go hub_run(next, len(subs))
+    for _, s := range subs { next <- s }
+}
+
+func conn_writer(fd, id, out, done) {
+    open := 1
+    alive := 1
+    unreported := 0
+    while open == 1 {
+        arena {                                        // frees each message's frame
+            m := <-out
+            if m == "__close__" {
+                open = 0
+            } else {
+                if alive == 1 {
+                    f := ws_frame(1, bytes(m))
+                    if write_bytes(fd, f) < len(f) {
+                        alive = 0
+                        x := shutdown(fd, 2)           // ends the reader too
+                    }
+                    unreported = unreported + len(m)
+                    if unreported >= report_every {
+                        hub <- Cmd{op: "sent", id: id, n: unreported}
+                        unreported = 0
+                    }
+                }
+            }
+        }
+    }
+    chan_free(out)
+    done <- 1                                          // the fd is no longer in use here
+}
+
+func room_ws(req) (res) {
+    room := query(req, "room")
+    if valid_room(room) == 0 { res = bad_request("room: 1 to 32 characters of a-z 0-9 -")  return }
+    res = ws(req, func(c) {
+        id := to_hex(rand_bytes(8))
+        out := make(chan string)
+        done := make(chan int)      // from the hub after a join and each fwd, from the writer at the end
+        hub <- Cmd{op: "join", id: id, room: room, out: out, done: done, fd: c.fd}
+        accepted := <-done
+        if accepted == 0 {
+            x := ws_send_text(c.fd, "{\"t\":\"relay\",\"ev\":\"full\"}")
+            chan_free(out)
+            chan_free(done)
+            return
+        }
+        go conn_writer(c.fd, id, out, done)
+        open := 1
+        while open == 1 {
+            arena {                                    // frees each message's memory
+                text, ok := ws_next_text(c)
+                open = ok                              // 0 = client closed / EOF
+                // only the relay speaks in JSON: a peer message starting with { is dropped, so none can pass for it
+                if ok == 1 && text != "" && charat(text, 0) != "{" {
+                    hub <- Cmd{op: "fwd", id: id, room: room, done: done, msg: text}
+                    x := <-done                        // one in flight: a flood can't fill `hub`
+                }
+            }
+        }
+        y := shutdown(c.fd, 2)  // unblocks a writer stuck on a client that stopped reading
+        hub <- Cmd{op: "leave", id: id, room: room, out: out}
+        x := <-done        // machweb closes the fd when we return; the writer must be done
+        chan_free(done)
+    })
+}
+
+// ---- the game's own files, from one directory
+
+func ext_of(name) (e) {
+    e = ""
+    i := len(name) - 1
+    while i >= 0 {
+        if charat(name, i) == "." { e = substr(name, i + 1, len(name))  return }
+        i = i - 1
+    }
+}
+
+func ctype_of(e) (t) {
+    t = ""
+    if e == "html" { t = "text/html; charset=utf-8" }
+    if e == "js" { t = "text/javascript; charset=utf-8" }
+    if e == "wasm" { t = "application/wasm" }
+    if e == "css" { t = "text/css; charset=utf-8" }
+    if e == "json" { t = "application/json" }
+    if e == "png" { t = "image/png" }
+    if e == "skin" { t = "application/octet-stream" }
+    if e == "mesh" { t = "application/octet-stream" }
+}
+
+func static_file(path) (res) {
+    name := path
+    if name == "/" { name = "/index.html" }
+    name = substr(name, 1, len(name))
+    // the web directory, and its data/ directory: no other sub-paths, no dots at the start of a name, a known type
+    leaf := name
+    if len(name) > 5 && substr(name, 0, 5) == "data/" { leaf = substr(name, 5, len(name)) }
+    if len(leaf) == 0 || index(leaf, "/") >= 0 || index(leaf, "\\") >= 0 || charat(leaf, 0) == "." {
+        res = not_found()
+        return
+    }
+    t := ctype_of(ext_of(leaf))
+    full := cfg_web() + "/" + name
+    if t == "" { res = not_found()  return }
+    b := read_file_bytes(full)
+    if len(b) == 0 { res = not_found()  return }          // missing or empty
+    res = with_header(ok_bytes(t, b), "Cache-Control", "no-cache")
+}
+
+func handle(req) (res) {
+    if is_ws_request(req) == 1 { res = room_ws(req)  return }
+    p := req.path
+    qi := index(p, "?")
+    if qi >= 0 { p = substr(p, 0, qi) }
+    if p == "/_health" { res = ok_json("{\"ok\":true,\"service\":\"vacille-coop-relay\"}")  return }
+    res = static_file(p)
+}
+
+func main() {
+    ws_set_max_message(max_message)
+    set_max_body(4096)                  // no route takes a body
+    go hub_run(make(chan Sub), 0)
+    port := cfg_port()
+    println("vacille-coop relay on http://" + cfg_host() + ":" + str(port) + "  (WebSocket at /ws?room=CODE, files from " + cfg_web() + ")")
+    serve_on(cfg_host(), port, func(req) { return handle(req) })
+}

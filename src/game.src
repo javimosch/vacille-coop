@@ -1,0 +1,372 @@
+// vacille-coop: up to 4 players on a fixed 60 Hz step, a third-person camera per player, a fire mode.
+// World metres: x east, y up, z south. The host reads and writes raw memory (alloc) without copies.
+//
+// One peer, the host (slot 0), ticks every player with the input it last took from each. A guest ticks only its
+// own slot (prediction) and is told the others' state; web/net.js carries the messages and the snapshot codec.
+// The caller owns time: advance(dt) says how many fixed steps are due, tick_all() / tick_slot() run one.
+//
+// Fire mode (aim): slower, a shoulder camera, look up/down tilts the aim, and holding fire shoots (take_shot).
+// A player the physics has knocked down (mode not 0) cannot move or aim until the physics gives him back.
+
+var buf = 0         // render: view-projection (64 bytes)
+var shot = 0        // the last shot taken: f32 eye x y z, direction x y z, muzzle x y z
+var pt = 0          // player table, 96 bytes per slot, 4 bytes a field (15..20: i32 stance, i32 jump, f32 y, f32 vy, 19 unused, f32 pivot height):
+                    //   f32 x, z, yaw, fwd, side, turn | i32 active, ack | f32 pitch, look | i32 aim, fire, mode, cooldown | f32 camk
+var acc = 0.0
+var ticks = 0
+
+func tick_len() (t) { t = 1.0 / 60.0 }
+func max_players() (n) { n = 4 }
+func at(slot, field) (o) { o = slot * 96 + field * 4 }
+
+export func init() (p) {
+	buf = alloc(64)
+	shot = alloc(36)
+	pt = alloc(max_players() * 96)
+	acc = 0.0
+	ticks = 0
+	p = buf
+}
+
+export func shot_buffer() (p) { p = shot }
+
+export func add_player(slot) {
+	if slot < 0 || slot >= max_players() { return }
+	poke_f32(pt, at(slot, 0), float(slot) * 3.0)
+	poke_f32(pt, at(slot, 1), 0.0)
+	poke_f32(pt, at(slot, 2), 0.0)
+	poke_f32(pt, at(slot, 3), 0.0)
+	poke_f32(pt, at(slot, 4), 0.0)
+	poke_f32(pt, at(slot, 5), 0.0)
+	poke_i32(pt, at(slot, 6), 1)
+	poke_i32(pt, at(slot, 7), 0)
+	poke_f32(pt, at(slot, 8), 0.0)
+	poke_f32(pt, at(slot, 9), 0.0)
+	poke_i32(pt, at(slot, 10), 0)
+	poke_i32(pt, at(slot, 11), 0)
+	poke_i32(pt, at(slot, 12), 0)
+	poke_i32(pt, at(slot, 13), 0)
+	poke_f32(pt, at(slot, 14), 0.0)
+	poke_i32(pt, at(slot, 15), 0)
+	poke_i32(pt, at(slot, 16), 0)
+	poke_f32(pt, at(slot, 17), 0.0)
+	poke_f32(pt, at(slot, 18), 0.0)
+	poke_f32(pt, at(slot, 20), 1.45)
+}
+
+export func remove_player(slot) {
+	if slot < 0 || slot >= max_players() { return }
+	poke_i32(pt, at(slot, 6), 0)
+}
+
+export func active(slot) (a) {
+	a = 0
+	if slot >= 0 && slot < max_players() { a = peek_i32(pt, at(slot, 6)) }
+}
+
+// inputs are -1, 0 or 1 (anything else is clamped)
+func clamp1(v) (r) {
+	r = v
+	if r > 1.0 { r = 1.0 }
+	if r < 0.0 - 1.0 { r = 0.0 - 1.0 }
+}
+
+// flags: bit 0 fire mode (aim), bit 1 fire, bit 2 jump, bits 3-4 stance (0 standing, 1 crouching, 2 prone)
+export func set_input(slot, fwd, side, turn, look, flags) {
+	if slot < 0 || slot >= max_players() { return }
+	poke_f32(pt, at(slot, 3), clamp1(fwd))
+	poke_f32(pt, at(slot, 4), clamp1(side))
+	poke_f32(pt, at(slot, 5), clamp1(turn))
+	poke_f32(pt, at(slot, 9), clamp1(look))
+	poke_i32(pt, at(slot, 10), flags & 1)
+	poke_i32(pt, at(slot, 11), (flags / 2) & 1)
+	poke_i32(pt, at(slot, 16), (flags / 4) & 1)
+	st := (flags / 8) & 3
+	if st > 2 { st = 2 }
+	poke_i32(pt, at(slot, 15), st)
+}
+
+// the pivot (shoulder) height of a stance
+func stance_pivot(st) (h) {
+	h = 1.45
+	if st == 1 { h = 1.0 }
+	if st == 2 { h = 0.45 }
+}
+
+// One fixed step for one player. yaw 0 faces south (+z).
+func tick_one(slot) {
+	dt := tick_len()
+	cd := peek_i32(pt, at(slot, 13))
+	if cd > 0 { poke_i32(pt, at(slot, 13), cd - 1) }
+	aim := peek_i32(pt, at(slot, 10))
+	down := peek_i32(pt, at(slot, 12))
+	if down != 0 {
+		aim = 0                                       // knocked down: no moving, no aiming
+		poke_i32(pt, at(slot, 10), 0)
+		poke_f32(pt, at(slot, 17), 0.0)
+		poke_f32(pt, at(slot, 18), 0.0)
+	}
+	// the camera slides between the two views
+	camk := peek_f32(pt, at(slot, 14))
+	camk = camk + (float(aim) - camk) * 0.2
+	poke_f32(pt, at(slot, 14), camk)
+	if down != 0 { return }
+	st := peek_i32(pt, at(slot, 15))
+	ph := peek_f32(pt, at(slot, 20))
+	ph = ph + (stance_pivot(st) - ph) * 0.2
+	poke_f32(pt, at(slot, 20), ph)
+	x := peek_f32(pt, at(slot, 0))
+	z := peek_f32(pt, at(slot, 1))
+	speed := 3.2
+	if st == 1 { speed = 1.2 }
+	if st == 2 { speed = 0.7 }
+	if aim == 1 {
+		speed = speed * 0.44
+		pitch := peek_f32(pt, at(slot, 8)) + peek_f32(pt, at(slot, 9)) * 3.0 * dt
+		if pitch > 0.6 { pitch = 0.6 }
+		if pitch < 0.0 - 0.6 { pitch = 0.0 - 0.6 }
+		poke_f32(pt, at(slot, 8), pitch)
+	} else {
+		poke_f32(pt, at(slot, 8), 0.0)
+	}
+	// jump: from the ground, standing
+	y := peek_f32(pt, at(slot, 17))
+	vy := peek_f32(pt, at(slot, 18))
+	if y <= 0.0 && peek_i32(pt, at(slot, 16)) == 1 && st == 0 { vy = 4.5 }
+	if y > 0.0 || vy > 0.0 {
+		y = y + vy * dt
+		vy = vy - 12.0 * dt
+		if y <= 0.0 {
+			y = 0.0
+			vy = 0.0
+		}
+	}
+	poke_f32(pt, at(slot, 17), y)
+	poke_f32(pt, at(slot, 18), vy)
+	// turn input is a fraction of 6 rad/s
+	yaw := peek_f32(pt, at(slot, 2)) + peek_f32(pt, at(slot, 5)) * 6.0 * dt
+	fwd := peek_f32(pt, at(slot, 3))
+	side := peek_f32(pt, at(slot, 4))
+	sx := sin(yaw)
+	sz := cos(yaw)
+	// forward is (sx, sz); right of it, seen from above with z south, is (0 - sz, sx)
+	poke_f32(pt, at(slot, 0), x + (sx * fwd - sz * side) * speed * dt)
+	poke_f32(pt, at(slot, 1), z + (sz * fwd + sx * side) * speed * dt)
+	poke_f32(pt, at(slot, 2), yaw)
+}
+
+// How many fixed steps are due after dt seconds of real time (a long frame is capped at 0.1 s).
+export func advance(dt) (n) {
+	d := dt
+	if d > 0.1 { d = 0.1 }
+	acc = acc + d
+	n = 0
+	while acc >= tick_len() {
+		acc = acc - tick_len()
+		n = n + 1
+	}
+}
+
+// One fixed step for every active player, each with its stored input (the host).
+export func tick_all() {
+	s := 0
+	while s < max_players() {
+		if peek_i32(pt, at(s, 6)) == 1 { tick_one(s) }
+		s = s + 1
+	}
+	ticks = ticks + 1
+}
+
+// One fixed step for one player with the given input (a guest predicting itself, or replaying).
+export func tick_slot(slot, fwd, side, turn, look, flags) {
+	if slot < 0 || slot >= max_players() { return }
+	set_input(slot, fwd, side, turn, look, flags)
+	tick_one(slot)
+}
+
+// advance + tick_all: a solo game, and the tests.
+export func step(dt) (n) {
+	n = advance(dt)
+	k := 0
+	while k < n {
+		tick_all()
+		k = k + 1
+	}
+}
+
+// Overwrite a player's state (a guest, from what the host said or from interpolation).
+export func set_state(slot, x, z, yaw) {
+	if slot < 0 || slot >= max_players() { return }
+	// (x * 1.0 makes machin type the parameters as floats: used only by poke_f32 they would be ints)
+	poke_f32(pt, at(slot, 0), x * 1.0)
+	poke_f32(pt, at(slot, 1), z * 1.0)
+	poke_f32(pt, at(slot, 2), yaw * 1.0)
+}
+
+// How another player is seen to aim (a guest, from the snapshot).
+export func set_aim(slot, aim, pitch) {
+	if slot < 0 || slot >= max_players() { return }
+	poke_i32(pt, at(slot, 10), aim)
+	poke_f32(pt, at(slot, 8), pitch * 1.0)
+}
+
+// How another player is seen (a guest, from the snapshot): stance, height and vertical speed.
+export func set_vert(slot, st, y, vy) {
+	if slot < 0 || slot >= max_players() { return }
+	poke_i32(pt, at(slot, 15), st)
+	poke_f32(pt, at(slot, 17), y * 1.0)
+	poke_f32(pt, at(slot, 18), vy * 1.0)
+	poke_f32(pt, at(slot, 20), stance_pivot(st))
+}
+
+// 0: on his feet, in the player's hands. Not 0: the physics has him (down, getting up, dead).
+export func set_mode(slot, m) {
+	if slot < 0 || slot >= max_players() { return }
+	poke_i32(pt, at(slot, 12), m)
+}
+
+export func mode(slot) (m) {
+	m = 0
+	if slot >= 0 && slot < max_players() { m = peek_i32(pt, at(slot, 12)) }
+}
+
+// The last input number of this player that the host has taken (carried in snapshots).
+export func set_ack(slot, v) {
+	if slot < 0 || slot >= max_players() { return }
+	poke_i32(pt, at(slot, 7), v)
+}
+
+export func ack(slot) (v) {
+	v = 0
+	if slot >= 0 && slot < max_players() { v = peek_i32(pt, at(slot, 7)) }
+}
+
+export func set_tick(n) { ticks = n }
+
+// the view direction (pitch up is positive)
+func dir_x(yaw, pitch) (v) { v = sin(yaw) * cos(pitch) }
+func dir_y(pitch) (v) { v = sin(pitch) }
+func dir_z(yaw, pitch) (v) { v = cos(yaw) * cos(pitch) }
+
+// The player's rifle ray, if he fires this tick: aim mode, fire held, on his feet, rifle ready. Writes the shot buffer
+// (eye, direction, muzzle: 9 floats) and returns 1. The ray starts at the shoulder camera and goes where the crosshair is.
+export func take_shot(slot) (n) {
+	n = 0
+	if slot < 0 || slot >= max_players() { return }
+	if peek_i32(pt, at(slot, 6)) != 1 || peek_i32(pt, at(slot, 12)) != 0 { return }
+	if peek_i32(pt, at(slot, 10)) != 1 || peek_i32(pt, at(slot, 11)) != 1 || peek_i32(pt, at(slot, 13)) > 0 { return }
+	poke_i32(pt, at(slot, 13), 9)
+	yaw := peek_f32(pt, at(slot, 2))
+	pitch := peek_f32(pt, at(slot, 8))
+	dx := dir_x(yaw, pitch)
+	dy := dir_y(pitch)
+	dz := dir_z(yaw, pitch)
+	px := peek_f32(pt, at(slot, 0))
+	pz := peek_f32(pt, at(slot, 1))
+	py := peek_f32(pt, at(slot, 20)) + peek_f32(pt, at(slot, 17))
+	// the right of (sin yaw, cos yaw), seen from above with z south, is (0 - cos yaw, sin yaw)
+	rx := 0.0 - cos(yaw)
+	rz := sin(yaw)
+	poke_f32(shot, 0, px - dx * 2.0 + rx * 0.55)
+	poke_f32(shot, 4, py - dy * 2.0 + 0.15)
+	poke_f32(shot, 8, pz - dz * 2.0 + rz * 0.55)
+	poke_f32(shot, 12, dx)
+	poke_f32(shot, 16, dy)
+	poke_f32(shot, 20, dz)
+	poke_f32(shot, 24, px + dx * 0.9 + rx * 0.2)
+	poke_f32(shot, 28, py - 0.2 + dy * 0.9)
+	poke_f32(shot, 32, pz + dz * 0.9 + rz * 0.2)
+	n = 1
+}
+
+func put(c, r, v) { poke_f32(buf, (c * 4 + r) * 4, v) }
+
+// the view-projection looking from (ex,ey,ez) at (tx,ty,tz)
+func look_at(ex, ey, ez, tx, ty, tz, aspect, fov_half) {
+	fx := tx - ex
+	fy := ty - ey
+	fz := tz - ez
+	fl := sqrt(fx * fx + fy * fy + fz * fz)
+	fx = fx / fl
+	fy = fy / fl
+	fz = fz / fl
+	// right = normalize(cross(f, up)) with up = (0,1,0): (0 - fz, 0, fx)
+	rl := sqrt(fz * fz + fx * fx)
+	rx := (0.0 - fz) / rl
+	rz := fx / rl
+	// true up = cross(r, f)
+	ux := 0.0 - rz * fy
+	uy := rz * fx - rx * fz
+	uz := rx * fy
+	tr := 0.0 - (rx * ex + rz * ez)
+	tu := 0.0 - (ux * ex + uy * ey + uz * ez)
+	tf := fx * ex + fy * ey + fz * ez
+	near := 0.1
+	far := 300.0
+	g := 1.0 / tan(fov_half)
+	ca := 0.0 - (far + near) / (far - near)
+	cb := 0.0 - 2.0 * far * near / (far - near)
+	put(0, 0, g / aspect * rx)
+	put(1, 0, 0.0)
+	put(2, 0, g / aspect * rz)
+	put(3, 0, g / aspect * tr)
+	put(0, 1, g * ux)
+	put(1, 1, g * uy)
+	put(2, 1, g * uz)
+	put(3, 1, g * tu)
+	put(0, 2, ca * (0.0 - fx))
+	put(1, 2, ca * (0.0 - fy))
+	put(2, 2, ca * (0.0 - fz))
+	put(3, 2, ca * tf + cb)
+	put(0, 3, fx)
+	put(1, 3, fy)
+	put(2, 3, fz)
+	put(3, 3, 0.0 - tf)
+}
+
+// The view-projection of player `view`: behind and above him, sliding to the shoulder camera in fire mode. Returns the buffer.
+export func frame(aspect, view) (p) {
+	p = buf
+	if view < 0 || view >= max_players() { return }
+	yaw := peek_f32(pt, at(view, 2))
+	pitch := peek_f32(pt, at(view, 8))
+	px := peek_f32(pt, at(view, 0))
+	pz := peek_f32(pt, at(view, 1))
+	k := peek_f32(pt, at(view, 14))
+	sx := sin(yaw)
+	sz := cos(yaw)
+	// walking: 4 m behind, 0.85 m above the shoulders, looking at his chest
+	pv := peek_f32(pt, at(view, 20)) + peek_f32(pt, at(view, 17))
+	ax := px - sx * 4.0
+	ay := pv + 0.85
+	az := pz - sz * 4.0
+	bx := px
+	by := pv - 0.25
+	bz := pz
+	// fire mode: the shoulder camera of take_shot, looking along the aim
+	dx := dir_x(yaw, pitch)
+	dy := dir_y(pitch)
+	dz := dir_z(yaw, pitch)
+	rx := 0.0 - cos(yaw)
+	rz := sin(yaw)
+	cx := px - dx * 2.0 + rx * 0.55
+	cy := pv - dy * 2.0 + 0.15
+	cz := pz - dz * 2.0 + rz * 0.55
+	ex := ax + (cx - ax) * k
+	ey := ay + (cy - ay) * k
+	ez := az + (cz - az) * k
+	tx := bx + (cx + dx * 40.0 - bx) * k
+	ty := by + (cy + dy * 40.0 - by) * k
+	tz := bz + (cz + dz * 40.0 - bz) * k
+	look_at(ex, ey, ez, tx, ty, tz, aspect, 0.5236 - 0.12 * k)
+}
+
+export func pos_x(slot) (v) { v = peek_f32(pt, at(slot, 0)) }
+export func pos_z(slot) (v) { v = peek_f32(pt, at(slot, 1)) }
+export func heading(slot) (v) { v = peek_f32(pt, at(slot, 2)) }
+export func pitch(slot) (v) { v = peek_f32(pt, at(slot, 8)) }
+export func aim(slot) (a) { a = peek_i32(pt, at(slot, 10)) }
+export func stance(slot) (a) { a = peek_i32(pt, at(slot, 15)) }
+export func height(slot) (v) { v = peek_f32(pt, at(slot, 17)) }
+export func vspeed(slot) (v) { v = peek_f32(pt, at(slot, 18)) }
+export func tick_count() (n) { n = ticks }

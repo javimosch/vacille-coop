@@ -1,0 +1,15 @@
+# alive and ready, lying prone: head up, elbows on the ground, forearms forward on a rifle, legs straight and apart
+root 0 0
+Hips fwd 90
+Spine1 fwd -8
+Chest fwd -14
+Neck1 fwd -30
+Head fwd -35
+LeftArm fwd 120
+LeftArm side 40
+LeftForeArm fwd 65
+RightArm fwd 120
+RightArm side 40
+RightForeArm fwd 65
+LeftLeg side 15
+RightLeg side 15

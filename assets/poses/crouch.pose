@@ -1,0 +1,20 @@
+# combat crouch, rifle ready: knees about 100 degrees, trunk leaning in, rifle at the shoulder
+root 0 0
+LeftLeg fwd 55
+RightLeg fwd 50
+LeftShin fwd -100
+RightShin fwd -95
+LeftFoot fwd 40
+RightFoot fwd 38
+LeftLeg side 5
+RightLeg side 5
+Spine1 fwd 12
+Chest fwd 8
+Head fwd -10
+Head side 6
+LeftArm fwd 78
+LeftArm side 12
+LeftForeArm fwd 25
+RightArm fwd 45
+RightArm side 10
+RightForeArm fwd 105

@@ -1,0 +1,15 @@
+# side step, rifle ready (no sideways root in elan: the legs do the work, the game moves the body)
+root 0 0
+LeftLeg side 4
+RightLeg side -12
+LeftLeg fwd 0
+RightLeg fwd 8
+LeftShin fwd -5
+RightShin fwd -25
+Spine1 fwd 5
+LeftArm fwd 78
+LeftArm side 12
+LeftForeArm fwd 25
+RightArm fwd 45
+RightArm side 10
+RightForeArm fwd 105

@@ -1,0 +1,10 @@
+# plate-carrier cloth: darker olive webbing with a coarse weave
+material fabric
+n = noise 5 3 0.5
+base = ramp n #2b3322 #343e29 #3d4831
+weave = noise 150 2 0.5
+w2 = noise 60 2 0.5
+wv = mul weave w2
+col = vary base wv 0.8 1.15
+albedo col
+height weave

@@ -1,0 +1,19 @@
+# woodland camouflage cloth: three blotch layers over a fine weave
+material fabric
+param tone 0.5
+a = noise 4 4 0.55
+b = noise 7 3 0.6
+c = noise 11 3 0.6
+base = ramp a #4a5530 #5a6638 #6b7444
+m1 = step b 0.52 0.58
+l1 = over base #323d22 m1
+m2 = step c 0.60 0.66
+l2 = over l1 #7a6c45 m2
+m3 = step a 0.70 0.74
+l3 = over l2 #26301a m3
+weave = noise 180 2 0.5
+w2 = noise 90 2 0.5
+wv = mul weave w2
+col = vary l3 wv 0.82 1.14
+albedo col
+height weave

@@ -1,0 +1,8 @@
+# worn black leather
+material fabric
+n = noise 14 4 0.6
+crack = noise 70 3 0.55
+base = ramp n #15120f #211b15 #2e261d
+col = vary base crack 0.75 1.2
+albedo col
+height crack

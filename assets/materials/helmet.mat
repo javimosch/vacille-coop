@@ -1,0 +1,10 @@
+# helmet shell with netting: olive paint, speckled
+material fabric
+n = noise 3 4 0.55
+base = ramp n #424b2b #4c5732 #596438
+grit = noise 120 2 0.6
+sp = dots 90 0.4 0.3 5
+col1 = vary base grit 0.85 1.1
+col = vary col1 sp 1.0 0.7
+albedo col
+height grit

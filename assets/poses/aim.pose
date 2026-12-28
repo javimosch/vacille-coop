@@ -1,0 +1,11 @@
+# rifle held at the shoulder: left arm forward on the handguard, right elbow bent to the stock
+root 0 0
+Spine1 fwd 3
+Chest side -10
+Head side 6
+LeftArm fwd 78
+LeftArm side 12
+LeftForeArm fwd 25
+RightArm fwd 45
+RightArm side 10
+RightForeArm fwd 105

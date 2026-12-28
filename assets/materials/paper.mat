@@ -1,0 +1,6 @@
+# label paper
+material fabric
+n = noise 30 3 0.5
+base = ramp n #d8cfae #e4dcc0 #ece5cc
+albedo base
+height n

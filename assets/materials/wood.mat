@@ -1,0 +1,12 @@
+# crate: four boards, dark gaps, grain
+material wood
+b = bricks 1 4 0.06 0.05 0
+g = grain b 3 40 3
+id = rand b.id 3
+tone = ramp id #8a6a3f #9c7a4b #7d5f38
+col1 = vary tone g 0.72 1.14
+knots = dots 24 0.3 0.1 9
+col2 = vary col1 knots 1.0 0.7
+col = over #2e2113 col2 b.mask
+albedo col
+height b

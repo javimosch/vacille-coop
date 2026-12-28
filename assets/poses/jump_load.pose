@@ -1,0 +1,14 @@
+# before a jump: crouched, trunk forward, arms swung back
+root 0 0
+LeftLeg fwd 60
+RightLeg fwd 60
+LeftShin fwd -105
+RightShin fwd -105
+LeftFoot fwd 40
+RightFoot fwd 40
+Spine1 fwd 22
+Chest fwd 10
+LeftArm fwd -45
+RightArm fwd -45
+LeftForeArm fwd 15
+RightForeArm fwd 15

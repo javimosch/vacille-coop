@@ -1,0 +1,14 @@
+# running, Left foot reaching: knee drive, back leg kicked up, elbows bent, trunk leaning in
+root 0 0
+LeftLeg fwd 50
+LeftShin fwd -35
+LeftFoot fwd 15
+RightLeg fwd -30
+RightShin fwd -85
+RightFoot fwd 30
+Spine1 fwd 8
+Chest fwd 6
+LeftArm fwd -40
+LeftForeArm fwd 90
+RightArm fwd 45
+RightForeArm fwd 95

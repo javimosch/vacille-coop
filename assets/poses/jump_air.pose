@@ -1,0 +1,16 @@
+# top of a jump: knees tucked, arms out for balance, the soldier 0.45 m above the floor
+root 0.3 0 0.45
+LeftLeg fwd 70
+RightLeg fwd 65
+LeftShin fwd -85
+RightShin fwd -90
+LeftFoot fwd 20
+RightFoot fwd 20
+Spine1 fwd 8
+Chest fwd 4
+LeftArm fwd 50
+RightArm fwd 50
+LeftArm side 30
+RightArm side 30
+LeftForeArm fwd 40
+RightForeArm fwd 40
