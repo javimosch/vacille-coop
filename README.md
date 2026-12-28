@@ -34,3 +34,7 @@ fires, Space jumps, C crouches (hold C: prone), arrows look up and down in fire 
     node tests/chaos_test.js    # the same over a bad network
     node tests/assets_test.js   # asset files and clips
     # with the physics module built: tests/arena_test.js, tests/arena_net_test.js, tests/browser_check.js [outdir]
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The generated assets are ours; the tools that made them have their own licences, see `docs/ASSETS.md`.
